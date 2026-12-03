@@ -92,6 +92,6 @@ jobs:
         if: always() && steps.cle.outputs.presente == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: evaluation-${{ github.ref_name }}-${{ github.sha }}
+          name: evaluation-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: eval/results/
           if-no-files-found: ignore
