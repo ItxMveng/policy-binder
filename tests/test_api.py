@@ -97,3 +97,39 @@ def test_ask_answers_503_at_once_when_llm_quota_is_reached() -> None:
         app.dependency_overrides.clear()
     assert response.status_code == 503
     assert "Réessayez dans environ 5 minutes" in response.json()["detail"]
+
+
+def test_initialization_failure_returns_safe_error_with_cors(monkeypatch, caplog) -> None:
+    from policy_binder import api
+    from policy_binder.config import Settings
+
+    monkeypatch.setattr(api, "get_settings", lambda: Settings(llm_provider="ollama"))
+
+    def broken_init():
+        raise RuntimeError("private-provider-secret")
+
+    monkeypatch.setattr(api, "_build_assistant", broken_init)
+    response = client.post(
+        "/ask", json={"question": "Bonjour ?"}, headers={"Origin": "http://localhost:5173"}
+    )
+    assert response.status_code == 503
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "temporairement indisponible" in response.json()["detail"]
+    assert "private-provider-secret" not in response.text + caplog.text
+
+
+def test_retrieval_failure_returns_safe_error_with_cors(caplog) -> None:
+    class BrokenAssistant:
+        def answer(self, question):
+            raise RuntimeError("private-provider-secret")
+
+    app.dependency_overrides[get_assistant] = BrokenAssistant
+    try:
+        response = client.post(
+            "/ask", json={"question": "Bonjour ?"}, headers={"Origin": "http://localhost:5173"}
+        )
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 503
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "private-provider-secret" not in response.text + caplog.text

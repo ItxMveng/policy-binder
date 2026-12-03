@@ -1,5 +1,6 @@
 """API HTTP de l'assistant."""
 
+import logging
 from functools import lru_cache
 from typing import Annotated
 
@@ -16,6 +17,19 @@ from policy_binder.sources import load_sources
 from policy_binder.tracing import Tracer
 
 app = FastAPI(title="Le Classeur", version=__version__)
+logger = logging.getLogger(__name__)
+
+
+def service_unavailable(error: Exception, stage: str) -> HTTPException:
+    # Ne pas journaliser le message fournisseur : il peut contenir une URL privée,
+    # une clé ou des passages du corpus. La classe permet de cibler le diagnostic.
+    logger.error("Assistant unavailable at %s: %s", stage, type(error).__name__)
+    return HTTPException(
+        status_code=503,
+        detail="Le service documentaire est temporairement indisponible. Réessayez plus tard.",
+    )
+
+
 # Le front (Vite en local, Vercel en production) appelle l'API depuis une autre origine.
 app.add_middleware(
     CORSMiddleware,
@@ -85,7 +99,10 @@ def _build_tracer() -> Tracer | None:
 def get_assistant() -> Assistant:
     if not get_settings().llm_ready:
         raise HTTPException(status_code=503, detail="LLM_API_KEY non configurée.")
-    return _build_assistant()
+    try:
+        return _build_assistant()
+    except Exception as error:
+        raise service_unavailable(error, "initialization") from error
 
 
 @app.get("/health")
@@ -128,3 +145,7 @@ def ask(
             f"Réessayez dans environ {minutes} minute{'s' if minutes > 1 else ''}."
         )
         raise HTTPException(status_code=503, detail=detail) from error
+    except Exception as error:
+        # Une HTTPException traverse le middleware CORS : le navigateur reçoit
+        # un message lisible au lieu d'un 500 sans CORS / « Failed to fetch ».
+        raise service_unavailable(error, "answer") from error
